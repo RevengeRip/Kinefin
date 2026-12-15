@@ -1260,6 +1260,7 @@ Kirigami.ScrollablePage {
                                 id: backdropImage
                                 anchors.fill: parent
                                 asynchronous: true
+                                retainWhileLoading: true
                                 fillMode: Image.PreserveAspectCrop
                                 // The widest step of backdropUrlFor, a limit and no scale: a size that followed the window would reload the picture at every pixel of a resize
                                 sourceSize.width: 1920
@@ -1272,6 +1273,9 @@ Kirigami.ScrollablePage {
                                 }
                                 // The fade is set here and not bound to the status: starting it can advance the page row's slide at once, which moves the page out of view and clears the source, so a binding on the status would be re-entered while it writes (a binding loop)
                                 onStatusChanged: {
+                                    // A resize that crosses a step loads a new source: the picture on screen stays until it is ready
+                                    if (status === Image.Loading)
+                                        return;
                                     if (status === Image.Ready || status === Image.Error)
                                         page.coverSettled = true;
                                     opacity = status === Image.Ready ? 1 : 0;

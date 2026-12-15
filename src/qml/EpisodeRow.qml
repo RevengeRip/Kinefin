@@ -91,17 +91,10 @@ Controls.ItemDelegate {
                 visible: thumbnail.opacity < 1
             }
 
-            Image {
+            FadeInImage {
                 id: thumbnail
                 anchors.fill: parent
-                // The image fades in once loaded, over the fallback icon
-                opacity: status === Image.Ready ? 1 : 0
-                Behavior on opacity {
-                    NumberAnimation { duration: Kirigami.Units.longDuration; easing.type: Easing.OutCubic }
-                }
-                asynchronous: true
                 fillMode: Image.PreserveAspectCrop
-                sourceSize.width: width * Screen.devicePixelRatio
                 // A placeholder row has no image to fetch. Only URLs built by JellyfinClient::imageUrl belong here: the image fetcher allows nothing else, but a raw server string must never become a source
                 source: row.loaded ? row.imageUrl : ""
                 Accessible.ignored: true

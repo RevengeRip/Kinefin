@@ -3,6 +3,69 @@
 // UI tests of the library pages: the grid, type tabs, sub-tabs, the selector, genres, filters, sort and view mode
 #include "UiHarness.h"
 
+namespace {
+// The picture a card fetches from the server
+QQuickItem *posterOf(QQuickItem *card)
+{
+    for (QQuickItem *candidate : allItems(card)) {
+        if (candidate->inherits("QQuickImage")
+            && candidate->property("source").toUrl().toString().contains(
+                QStringLiteral("/Images/")))
+            return candidate;
+    }
+    return nullptr;
+}
+
+// The icon a card shows where its picture is not
+QQuickItem *fallbackIconOf(QQuickItem *card)
+{
+    for (QQuickItem *candidate : allItems(card)) {
+        if (candidate->property("source").toString() == QLatin1String("video-x-generic"))
+            return candidate;
+    }
+    return nullptr;
+}
+
+// The cards of a view whose picture has loaded
+int readyPosters(QQuickItem *view)
+{
+    int ready = 0;
+    for (QQuickItem *candidate : allItems(view)) {
+        const QQuickItem *poster = candidate->objectName().startsWith(QLatin1String("mediaCard_"))
+                                       ? posterOf(candidate)
+                                       : nullptr;
+        // Image.Ready
+        ready += poster && poster->property("status").toInt() == 1;
+    }
+    return ready;
+}
+
+// The images of the window still loading
+int loadingImages(const Ui &ui)
+{
+    int loading = 0;
+    for (const QQuickItem *candidate : allItems(ui.window->contentItem())) {
+        // Image.Loading
+        loading += candidate->inherits("QQuickImage") && candidate->property("status").toInt() == 2;
+    }
+    return loading;
+}
+
+// The requests for an image of this item, of this type when one is given
+qsizetype imageRequestsOf(const Ui &ui, const QString &itemId, const QString &type = {})
+{
+    const QByteArray part = "/Items/" + itemId.toLatin1() + "/Images/" + type.toLatin1();
+    return std::count_if(ui.server.imageRoutes.cbegin(), ui.server.imageRoutes.cend(),
+                         [&part](const QByteArray &route) { return route.contains(part); });
+}
+
+// The id of a generated item, from its row
+QString generatedId(int row)
+{
+    return QStringLiteral("%1").arg(row + 1, 32, 16, QLatin1Char('0'));
+}
+} // namespace
+
 class TestUiLibrary : public UiTestCase {
     Q_OBJECT
 
@@ -216,6 +279,138 @@ class TestUiLibrary : public UiTestCase {
             const qreal gap = geometry.firstRow.at(i).x() - geometry.firstRow.at(i - 1).right();
             QVERIFY2(gap >= geometry.gutter - 0.5, qPrintable(QStringLiteral("gap %1").arg(gap)));
         }
+    }
+
+    // A resize reloads every poster at its new width: the picture stays on show while its reload is out, and the fallback icon does not come back
+    void aPosterKeepsItsPictureWhileTheGridResizes()
+    {
+        Ui ui(m_home->path());
+        // Every reload reaches the server instead of the disk cache. Six movies at most: the image fetcher sends six requests to a host at once, and the reload of a seventh card would wait behind the held ones
+        ui.server.imageCacheControl = "no-store";
+        ui.server.generatedItemTotal = 6;
+        // A failed check leaves nothing held for the teardown
+        const auto answerHeld = qScopeGuard([&ui] {
+            ui.server.holdImages = false;
+            ui.server.releaseImages();
+        });
+        QVERIFY(ui.load());
+        QVERIFY(ui.opensWindowOfWidth(1000));
+        QVERIFY(ui.signIn());
+        QTRY_VERIFY(ui.item(QStringLiteral("libraryCard_") + kMovies) != nullptr);
+        QVERIFY(ui.openLibraryTile(kMovies));
+        QQuickItem *grid = nullptr;
+        QTRY_VERIFY((grid = ui.item(QStringLiteral("libraryGrid"))) != nullptr);
+        const QString id = generatedId(0);
+        const QString name = QStringLiteral("mediaCard_") + id;
+        QQuickItem *found = nullptr;
+        QTRY_VERIFY((found = Ui::itemIn(grid, name)) != nullptr);
+        const QPointer<QQuickItem> card = found;
+        const QPointer<QQuickItem> poster = posterOf(card);
+        const QPointer<QQuickItem> icon = fallbackIconOf(card);
+        QVERIFY(poster);
+        QVERIFY(icon);
+        // Nothing is held before every picture has come: a held request keeps the next ones waiting
+        QTRY_COMPARE(readyPosters(grid), 6);
+        QTRY_COMPARE(loadingImages(ui), 0);
+        QTRY_COMPARE(poster->opacity(), 1.0);
+        QVERIFY(!icon->isVisible());
+
+        const qreal widthBefore = poster->width();
+        const qsizetype requestsBefore = imageRequestsOf(ui, id);
+        ui.server.holdImages = true;
+        QVERIFY(ui.opensWindowOfWidth(1400));
+        QTRY_VERIFY2(
+            !card || poster->width() != widthBefore,
+            qPrintable(QStringLiteral("the grid kept its %1 px cells, so no poster reloads")
+                           .arg(widthBefore)));
+        QVERIFY2(card && Ui::itemIn(grid, name) == card.data(), "the resize built the card anew");
+        // Image.Loading
+        QTRY_VERIFY2(imageRequestsOf(ui, id) > requestsBefore
+                         && poster->property("status").toInt() == 2,
+                     "the poster's reload never reached the server");
+        // The reload is held for longer than the fade lasts
+        const bool blanked = qWaitForScaled(
+            [&] { return !card || poster->opacity() < 1 || icon->isVisible(); }, 1000);
+        QVERIFY2(!blanked,
+                 qPrintable(QStringLiteral("the poster blanked while its reload was out: opacity "
+                                           "%1, fallback icon %2")
+                                .arg(card ? poster->opacity() : -1.0)
+                                .arg(card && icon->isVisible() ? QStringLiteral("shown")
+                                                               : QStringLiteral("hidden"))));
+
+        ui.server.holdImages = false;
+        ui.server.releaseImages();
+        QCOMPARE(ui.server.heldImageCount(), 0);
+        // Image.Ready
+        QTRY_COMPARE(poster->property("status").toInt(), 1);
+        QTRY_COMPARE(poster->opacity(), 1.0);
+        QVERIFY(!icon->isVisible());
+    }
+
+    // A new image is no reload: the old picture goes and the fallback icon shows until the new one has come
+    void aPosterOfANewImageShowsThePlaceholderUntilItLoads()
+    {
+        Ui ui(m_home->path());
+        ui.server.imageCacheControl = "no-store";
+        // Generated items have no Thumb
+        QJsonArray movies;
+        for (int row = 1; row <= 3; ++row) {
+            const QJsonObject tags{{QStringLiteral("Primary"), QStringLiteral("poster%1").arg(row)},
+                                   {QStringLiteral("Thumb"), QStringLiteral("thumb%1").arg(row)}};
+            movies.append(cardItem(QStringLiteral("%1").arg(row, 32, 16, QLatin1Char('b')),
+                                   {{QStringLiteral("ImageTags"), tags}}));
+        }
+        ui.server.listingRawBody.insert(QStringLiteral("Items"), envelope(movies));
+        // A failed check leaves nothing held for the teardown
+        const auto answerHeld = qScopeGuard([&ui] {
+            ui.server.holdImages = false;
+            ui.server.releaseImages();
+        });
+        QVERIFY(ui.load());
+        QVERIFY(ui.opensWindowOfWidth(1000));
+        QVERIFY(ui.signIn());
+        QTRY_VERIFY(ui.item(QStringLiteral("libraryCard_") + kMovies) != nullptr);
+        QVERIFY(ui.openLibraryTile(kMovies));
+        QQuickItem *grid = nullptr;
+        QTRY_VERIFY((grid = ui.item(QStringLiteral("libraryGrid"))) != nullptr);
+        const QString id = movies.first().toObject().value(QStringLiteral("Id")).toString();
+        const QString name = QStringLiteral("mediaCard_") + id;
+        QQuickItem *found = nullptr;
+        QTRY_VERIFY((found = Ui::itemIn(grid, name)) != nullptr);
+        const QPointer<QQuickItem> card = found;
+        const QPointer<QQuickItem> poster = posterOf(card);
+        const QPointer<QQuickItem> icon = fallbackIconOf(card);
+        QVERIFY(poster);
+        QVERIFY(icon);
+        QTRY_COMPARE(readyPosters(grid), 3);
+        QTRY_COMPARE(loadingImages(ui), 0);
+        QTRY_COMPARE(poster->opacity(), 1.0);
+        QVERIFY(!icon->isVisible());
+
+        // Thumb comes with every card request: the cards stay and only their image changes
+        ui.server.holdImages = true;
+        QVERIFY(triggerAction(ui, QStringLiteral("imageType_Thumb")));
+        QCOMPARE(ui.controller.movies()->imageType(), QStringLiteral("Thumb"));
+        QTRY_VERIFY2(!card
+                         || poster->property("source").toUrl().toString().contains(
+                             QStringLiteral("/Images/Thumb")),
+                     "the card never took its Thumb");
+        QVERIFY2(card && Ui::itemIn(grid, name) == card.data(),
+                 "the new image type built the card anew");
+        // Image.Loading
+        QTRY_VERIFY2(imageRequestsOf(ui, id, QStringLiteral("Thumb")) > 0
+                         && poster->property("status").toInt() == 2,
+                     "the Thumb never reached the server");
+        QVERIFY(ui.server.heldImageCount() > 0);
+        QTRY_VERIFY(poster->opacity() < 1 && icon->isVisible());
+
+        ui.server.holdImages = false;
+        ui.server.releaseImages();
+        QCOMPARE(ui.server.heldImageCount(), 0);
+        // Image.Ready
+        QTRY_COMPARE(poster->property("status").toInt(), 1);
+        QTRY_COMPARE(poster->opacity(), 1.0);
+        QVERIFY(!icon->isVisible());
     }
 
     void emptyAndFailedStatesAreShown()

@@ -308,10 +308,12 @@ class FakeJellyfin {
     QByteArray lastQuickPollAuth;
     QString lastQuickPollSecret;
     int viewRequests = 0;
-    // Images: GET .../Images/... answers a 1x1 PNG, or imageStatus, or a redirect off the host
+    // Images: GET .../Images/... answers a 1x1 PNG with `imageCacheControl` (what the server sends for a tagged image; "no-store" sends every reload to the server instead of the disk cache), or imageStatus, or a redirect off the host, and nothing until releaseImages() while `holdImages`
     int imageRequests = 0;
     int imageStatus = 200;
     bool redirectImages = false;
+    bool holdImages = false;
+    QByteArray imageCacheControl = "public, max-age=31536000";
     QByteArray imageBody; // overrides the PNG when not empty
     // An image of its own for one item: keyed "<item id>/<image type>" (Primary, Backdrop, Thumb), then by "<item id>", and "user" for the avatars; the documentation screenshots use it
     QHash<QString, QByteArray> imageBodies;
@@ -320,6 +322,16 @@ class FakeJellyfin {
     QList<QByteArray> imageRoutes;
     QByteArray lastImageAuth;
     QByteArray lastImageCookie;
+    qsizetype heldImageCount() const { return m_heldImages.size(); }
+    void releaseImages()
+    {
+        const auto held = m_heldImages;
+        m_heldImages.clear();
+        for (const auto &[socket, route] : held) {
+            if (socket)
+                respondImage(socket, route);
+        }
+    }
     // GET /Items/{id}/Download: a deterministic body per id, Range/If-Range honoured unless a knob says otherwise
     int downloadRequests = 0;
     QByteArray lastDownloadRoute;
@@ -2860,14 +2872,19 @@ class FakeJellyfin {
                 respond(socket, 302, {}, "Location: https://unexpected.invalid/image.png\r\n");
             } else if (imageStatus != 200) {
                 respond(socket, imageStatus, {});
+            } else if (holdImages) {
+                m_heldImages.append({socket, route});
             } else {
-                // Cache-Control mirrors what the server sends for a tagged image
-                respond(socket, 200, itemImage(route),
-                        "Cache-Control: public, max-age=31536000\r\n");
+                respondImage(socket, route);
             }
             return;
         }
         respond(socket, 404, {});
+    }
+
+    void respondImage(QTcpSocket *socket, const QByteArray &route) const
+    {
+        respond(socket, 200, itemImage(route), "Cache-Control: " + imageCacheControl + "\r\n");
     }
 
     // The body of an image request: the one set for the item and type, else the generic one
@@ -2893,6 +2910,7 @@ class FakeJellyfin {
     QList<QPointer<QTcpSocket>> m_held;
     QList<QPointer<QTcpSocket>> m_heldSubtitles;
     QList<std::pair<QPointer<QTcpSocket>, QByteArray>> m_heldAttachments;
+    QList<std::pair<QPointer<QTcpSocket>, QByteArray>> m_heldImages;
     QList<QPair<QPointer<QTcpSocket>, QByteArray>> m_snapshots;
     QList<HeldPlaylistWrite> m_heldPlaylistWrites;
     QList<HeldPlaylistWrite> m_heldPlaylistEntries;

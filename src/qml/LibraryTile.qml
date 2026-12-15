@@ -62,7 +62,7 @@ Kirigami.AbstractCard {
     // The library name is server text: the tooltip shows it as plain text
     PlainToolTip {
         // Not over the menu button, which shows its own
-        visible: ((tile.hovered && !menuButton.hovered) || tile.visualFocus) && image.status === Image.Ready
+        visible: ((tile.hovered && !menuButton.hovered) || tile.visualFocus) && image.shown
         text: tile.library.name
     }
 
@@ -86,7 +86,7 @@ Kirigami.AbstractCard {
             ColumnLayout {
                 anchors.centerIn: parent
                 width: Math.max(0, parent.width - Kirigami.Units.largeSpacing * 2)
-                visible: image.status !== Image.Ready
+                visible: image.opacity < 1
                 spacing: Kirigami.Units.smallSpacing
 
                 Kirigami.Icon {
@@ -108,16 +108,10 @@ Kirigami.AbstractCard {
                 }
             }
 
-            Image {
+            FadeInImage {
                 id: image
                 anchors.fill: parent
-                opacity: status === Image.Ready ? 1 : 0
-                Behavior on opacity {
-                    NumberAnimation { duration: Kirigami.Units.longDuration; easing.type: Easing.OutCubic }
-                }
-                asynchronous: true
                 fillMode: Image.PreserveAspectCrop
-                sourceSize.width: width * Screen.devicePixelRatio
                 // Only URLs built by JellyfinClient::imageUrl belong here: the image fetcher allows nothing else, but a raw server string must never become a source
                 source: tile.library.imageUrl
             }

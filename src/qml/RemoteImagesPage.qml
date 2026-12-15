@@ -469,16 +469,14 @@ Kirigami.ScrollablePage {
                         anchors.centerIn: parent
                         width: Kirigami.Units.iconSizes.huge
                         height: width
-                        visible: preview.status !== Image.Ready
+                        visible: preview.opacity < 1
                         source: "image-x-generic"
                         opacity: 0.7
                     }
-                    Image {
+                    FadeInImage {
                         id: preview
                         anchors.fill: parent
-                        asynchronous: true
                         fillMode: Image.PreserveAspectFit
-                        sourceSize.width: width * Screen.devicePixelRatio
                         // The provider's preview, only when the model kept it as an https URL on a provider's domain; the image fetcher admits nothing else
                         source: tile.thumbnailUrl
                     }

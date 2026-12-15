@@ -113,8 +113,8 @@ const QStringList kKnownNoise = {
     QStringLiteral("This plugin does not support raise()"),
     // The offscreen platform cannot hand size hints on: the picture-in-picture window's minimum height follows the video's shape
     QStringLiteral("This plugin does not support propagateSizeHints()"),
-    // The thumbnails of the offers on the online images page are provider URLs (the fixture's): a test has no provider to answer them, and the image reports the failure whatever it is (no network, or the real site's 404)
-    QStringLiteral("QQuickImage: Error transferring https://"),
+    // The thumbnails of the offers on the online images page are provider URLs (the fixture's): a test has no provider to answer them, and the image reports the failure whatever it is (no network, or the real site's 404), after its QML type's name (QQuickImage, FadeInImage); the fake server is plain HTTP, so no other request is HTTPS
+    QStringLiteral("Error transferring https://"),
     // KIconTheme looks for the compiled breeze-icons resource the first time the desktop style draws an icon; inferred: the Fedora build image has no such resource file and the icons come from /usr/share/icons/breeze
     QStringLiteral("Icon theme \"breeze-internal\" not found"),
     // Qt's own: a list view whose model resets while a delegate is still being created asynchronously cancels that index against the new, empty count ("index out range 13 0"); seen in the message box, search and Favorites tests, harmless since the view drops the delegate either way

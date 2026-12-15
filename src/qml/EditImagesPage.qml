@@ -497,18 +497,16 @@ Kirigami.ScrollablePage {
                                                 anchors.centerIn: parent
                                                 width: Kirigami.Units.iconSizes.large
                                                 height: width
-                                                visible: thumbnail.status !== Image.Ready
+                                                visible: thumbnail.opacity < 1
                                                 source: "image-x-generic"
                                                 opacity: 0.7
                                             }
-                                            Image {
+                                            FadeInImage {
                                                 id: thumbnail
                                                 objectName: "editImageThumbnail"
                                                 anchors.fill: parent
                                                 anchors.margins: 1
-                                                asynchronous: true
                                                 fillMode: Image.PreserveAspectFit
-                                                sourceSize.width: width * Screen.devicePixelRatio
                                                 // Only a URL the model built with the API client's image URL builder: a raw server string never becomes a source
                                                 source: slide.image.thumbnailUrl
                                             }
