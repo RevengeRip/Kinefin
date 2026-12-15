@@ -24,31 +24,31 @@
   <screenshots>
     <screenshot type="default">
       <caption>A movie library with filters and sorting</caption>
-      <image type="source" width="2080" height="1402" scale="2">https://raw.githubusercontent.com/the-beper/Kinefin/82b318542df2233640d5f2c62dbed5b65b371086/docs/images/library.png</image>
+      <image type="source" width="2080" height="1402" scale="2">https://raw.githubusercontent.com/the-beper/Kinefin/cd56c299b116acd31ebac5f800a7eb019b269597/docs/images/library.png</image>
     </screenshot>
     <screenshot>
       <caption>The details page of a movie</caption>
-      <image type="source" width="2080" height="1402" scale="2">https://raw.githubusercontent.com/the-beper/Kinefin/82b318542df2233640d5f2c62dbed5b65b371086/docs/images/details.png</image>
+      <image type="source" width="2080" height="1402" scale="2">https://raw.githubusercontent.com/the-beper/Kinefin/cd56c299b116acd31ebac5f800a7eb019b269597/docs/images/details.png</image>
     </screenshot>
     <screenshot>
       <caption>The player with its controls</caption>
-      <image type="source" width="2080" height="1402" scale="2">https://raw.githubusercontent.com/the-beper/Kinefin/82b318542df2233640d5f2c62dbed5b65b371086/docs/images/player.png</image>
+      <image type="source" width="2080" height="1402" scale="2">https://raw.githubusercontent.com/the-beper/Kinefin/cd56c299b116acd31ebac5f800a7eb019b269597/docs/images/player.png</image>
     </screenshot>
     <screenshot>
       <caption>A series with its next episode</caption>
-      <image type="source" width="2080" height="1402" scale="2">https://raw.githubusercontent.com/the-beper/Kinefin/82b318542df2233640d5f2c62dbed5b65b371086/docs/images/series.png</image>
+      <image type="source" width="2080" height="1402" scale="2">https://raw.githubusercontent.com/the-beper/Kinefin/cd56c299b116acd31ebac5f800a7eb019b269597/docs/images/series.png</image>
     </screenshot>
     <screenshot>
       <caption>Home with libraries, Continue Watching, and Next Up</caption>
-      <image type="source" width="2080" height="1402" scale="2">https://raw.githubusercontent.com/the-beper/Kinefin/82b318542df2233640d5f2c62dbed5b65b371086/docs/images/home.png</image>
+      <image type="source" width="2080" height="1402" scale="2">https://raw.githubusercontent.com/the-beper/Kinefin/cd56c299b116acd31ebac5f800a7eb019b269597/docs/images/home.png</image>
     </screenshot>
     <screenshot>
       <caption>The subtitle menu in the player</caption>
-      <image type="source" width="2080" height="1402" scale="2">https://raw.githubusercontent.com/the-beper/Kinefin/82b318542df2233640d5f2c62dbed5b65b371086/docs/images/player-subtitles.png</image>
+      <image type="source" width="2080" height="1402" scale="2">https://raw.githubusercontent.com/the-beper/Kinefin/cd56c299b116acd31ebac5f800a7eb019b269597/docs/images/player-subtitles.png</image>
     </screenshot>
     <screenshot environment="plasma:dark">
       <caption>A movie library in the dark color scheme</caption>
-      <image type="source" width="2080" height="1402" scale="2">https://raw.githubusercontent.com/the-beper/Kinefin/82b318542df2233640d5f2c62dbed5b65b371086/docs/images/dark/library.png</image>
+      <image type="source" width="2080" height="1402" scale="2">https://raw.githubusercontent.com/the-beper/Kinefin/cd56c299b116acd31ebac5f800a7eb019b269597/docs/images/dark/library.png</image>
     </screenshot>
   </screenshots>
   <url type="homepage">https://github.com/the-beper/Kinefin</url>
@@ -60,6 +60,34 @@
     <color type="primary" scheme_preference="dark">#3a2463</color>
   </branding>
   <releases>
+    <release version="1.3.0" date="2026-12-15">
+      <description>
+        <p>Kinefin 1.3.0 brings the player's keys closer to those of the Jellyfin web client, and keeps the pictures of cards and rows on screen while the window is resized.</p>
+        <p>Player keys:</p>
+        <ul>
+          <li>Up and Down change the volume instead of skipping a minute; Shift+Left and Shift+Right skip a minute now</li>
+          <li>J and L skip back and forward 10 seconds, as Left and Right do; looping the marked part of a clip moves from L to Shift+L</li>
+          <li>K plays or pauses, as Space does, and the Pause key pauses</li>
+          <li>Home goes to the start of the item, and the digits 0 to 9, on the top row or the keypad, go to 0% to 90% of it</li>
+          <li>Shift+N and Shift+P play the next and the previous item</li>
+          <li>The &lt; and &gt; keys, or Shift with the comma and period keys, step the playback speed down and up, and the new speed shows in the middle of the picture</li>
+          <li>G and H move the subtitles earlier and later, as Z and X do and as in Jellyfin Desktop; the web client in a browser moves them the other way</li>
+          <li>While the volume slider is closed, Up, Down, plus and minus show the new level in the middle of the picture, as the wheel does</li>
+          <li>End does nothing, since one stray press would end the item and mark it played</li>
+          <li>Left, Right, J and L always skip 10 seconds; the web client skips back 10 and forward 30 seconds by default</li>
+          <li>In the full player, a gamepad's D-pad and left stick, and the up and down keycodes that a script sends to Kinefin's socket, change the volume instead of skipping a minute</li>
+          <li>The picture-in-picture window follows the full player: Up and Down change the volume, Shift+Left and Shift+Right skip a minute, and K, the Pause key, J, L, Home and the digits work there too; holding Space no longer pauses and resumes over and over</li>
+          <li>When Playback Info is longer than its box and has the keyboard focus, Home and End scroll it</li>
+          <li>The Keyboard Shortcuts dialog (Ctrl+Shift+/) lists all the player keys</li>
+        </ul>
+        <p>Pictures:</p>
+        <ul>
+          <li>Resizing the window no longer turns the pictures of cards, list rows and library tiles into placeholders while they load at the new size</li>
+          <li>The backdrop of a details page keeps its picture while a resize loads a larger or smaller version, instead of going back to its blurred preview</li>
+          <li>The thumbnails of the Edit Images and Search Online pages fade in</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.2.1" date="2026-12-12">
       <description>
         <p>Kinefin 1.2.1 fixes the menu buttons of the player and the user picker while a session opens, and corrects how HDR video is handed to KWin on an HDR display.</p>
