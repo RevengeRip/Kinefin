@@ -17,6 +17,16 @@ Controls.Menu {
     title: KI18n.i18n("Playback Speed")
     icon.name: "speedometer"
     readonly property var steps: [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4]
+    // The player's speed keys: one step down (`direction` -1) or up (1), from a speed between two steps to the next one that way; returns the new speed, undefined when there is none
+    function stepRate(direction) {
+        if (!speedMenu.available || !speedMenu.player)
+            return undefined;
+        const rate = speedMenu.player.rate;
+        const next = direction > 0 ? speedMenu.steps.find(step => step > rate + 0.005) : speedMenu.steps.filter(step => step < rate - 0.005).pop();
+        if (next !== undefined)
+            speedMenu.player.setRate(next);
+        return next;
+    }
     // The default speed setting takes any value from 0.5 to 4 and the player may be at one that is no step: it shows as an entry of its own, checked, in its place among the steps (a real property, so the entries are built again only when this value changes and not at every change of the player)
     readonly property real customRate: speedMenu.steps.some(step => Math.abs(step - (speedMenu.player?.rate ?? 1)) < 0.005) ? 0 : (speedMenu.player?.rate ?? 1)
     Instantiator {

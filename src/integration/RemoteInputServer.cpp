@@ -662,7 +662,7 @@ bool RemoteInputServer::dispatchScroll(Qt::Key key, bool autoRepeat)
     const QPointer<QQuickItem> focus = quick ? quick->activeFocusItem() : nullptr;
     if (!window || !focus)
         return true;
-    // The full player page keeps the arrows the left stick used to send: they seek as the D-pad does
+    // The full player page keeps the arrows the left stick used to send: they skip and step the volume as the D-pad does
     for (QQuickItem *item = focus; item; item = item->parentItem()) {
         if (item->objectName() == QLatin1String("playerPage")) {
             sendKey(key, {}, autoRepeat);

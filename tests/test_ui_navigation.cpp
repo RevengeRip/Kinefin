@@ -1603,6 +1603,7 @@ class TestUiNavigation : public UiTestCase {
     void padInThePlayer()
     {
         PlayerStub stub;
+        stub.volume = 50;
         Ui ui(m_home->path());
         ui.serveMovie();
         QVERIFY(ui.load());
@@ -1611,10 +1612,10 @@ class TestUiNavigation : public UiTestCase {
         QVERIFY(page);
         Kinefin::RemoteInputServer input(QString(), QStringLiteral("test"));
         input.setWindow(ui.window);
-        // The page keeps the arrows for the seeks, and the focus
+        // The page keeps the arrows for the seeks and the volume, and the focus
         for (const auto &[keycode, call] :
              {std::pair{"right", "seekRelative 10"}, std::pair{"left", "seekRelative -10"},
-              std::pair{"up", "seekRelative 60"}, std::pair{"down", "seekRelative -60"}}) {
+              std::pair{"up", "setVolume 55"}, std::pair{"down", "setVolume 50"}}) {
             stub.calls.clear();
             QVERIFY(input.dispatchKeycode(QString::fromLatin1(keycode)));
             QTRY_VERIFY2(stub.calls.contains(QString::fromLatin1(call)), keycode);

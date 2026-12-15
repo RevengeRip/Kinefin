@@ -167,7 +167,7 @@ Rectangle {
         function scrollBy(distance) {
             contentY = Math.max(0, Math.min(contentHeight - height, contentY + distance));
         }
-        // The keys scroll a panel that overflows; otherwise they go on to the player (Up and Down seek, Page Up and Page Down change the chapter)
+        // The keys scroll a panel that overflows; otherwise they go on to the player (Up and Down step the volume, Page Up and Page Down change the chapter, Home goes to the start of the item)
         Keys.onPressed: event => {
             if (!scrollable || event.modifiers !== Qt.NoModifier)
                 return;
@@ -176,6 +176,8 @@ Rectangle {
             case Qt.Key_Down: scrollBy(lineStep); break;
             case Qt.Key_PageUp: scrollBy(-(height - lineStep)); break;
             case Qt.Key_PageDown: scrollBy(height - lineStep); break;
+            case Qt.Key_Home: contentY = 0; break;
+            case Qt.Key_End: scrollBy(contentHeight); break;
             default: return;
             }
             event.accepted = true;

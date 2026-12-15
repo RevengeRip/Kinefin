@@ -1932,6 +1932,66 @@ class TestUiMiniPlayer : public UiTestCase {
         QVERIFY(!notice->isVisible());
     }
 
+    // The window has the full player's seek and volume keys: Up and Down step the volume, Left and J skip back ten seconds, Right and L forward, Shift with an arrow a minute, K plays or pauses as Space does, the Pause key only pauses, and Home and the digits go to a tenth of the item; with the focus on the timeline its arrows do the same
+    void pictureInPictureKeysFollowTheFullPlayer()
+    {
+        PlayerStub stub;
+        stub.volume = 50;
+        stub.canSeek = true;
+        stub.durationTicks = 600 * 10000000LL;
+        Ui ui(m_home->path());
+        ui.serveMovie();
+        QVERIFY(ui.load());
+        QVERIFY(ui.signIn());
+        QQuickWindow *pip = pipOfSize(ui, stub, 22, 14);
+        QVERIFY(pip);
+        const auto press = [&](Qt::Key key, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+            stub.calls.clear();
+            QTest::keyClick(pip, key, modifiers);
+            return stub.calls;
+        };
+        QCOMPARE(press(Qt::Key_Up), QStringList{QStringLiteral("setVolume 55")});
+        QCOMPARE(press(Qt::Key_Down), QStringList{QStringLiteral("setVolume 50")});
+        QCOMPARE(press(Qt::Key_Left), QStringList{QStringLiteral("seekRelative -10")});
+        QCOMPARE(press(Qt::Key_Right), QStringList{QStringLiteral("seekRelative 10")});
+        QCOMPARE(press(Qt::Key_J), QStringList{QStringLiteral("seekRelative -10")});
+        QCOMPARE(press(Qt::Key_L), QStringList{QStringLiteral("seekRelative 10")});
+        QCOMPARE(press(Qt::Key_Left, Qt::ShiftModifier),
+                 QStringList{QStringLiteral("seekRelative -60")});
+        QCOMPARE(press(Qt::Key_Right, Qt::ShiftModifier),
+                 QStringList{QStringLiteral("seekRelative 60")});
+        QCOMPARE(press(Qt::Key_K), QStringList{QStringLiteral("togglePause")});
+        QCOMPARE(press(Qt::Key_K), QStringList{QStringLiteral("togglePause")});
+        QCOMPARE(press(Qt::Key_Home), QStringList{QStringLiteral("seek 0")});
+        QCOMPARE(press(Qt::Key_3), QStringList{QStringLiteral("seek 1800000000")});
+        QCOMPARE(press(Qt::Key_3, Qt::KeypadModifier),
+                 QStringList{QStringLiteral("seek 1800000000")});
+        QCOMPARE(press(Qt::Key_Pause), QStringList{QStringLiteral("pause")});
+        QVERIFY(press(Qt::Key_Pause).isEmpty());
+        // Held, Space and K do not toggle again at each repeat
+        stub.calls.clear();
+        for (const int key : {int(Qt::Key_Space), int(Qt::Key_K)}) {
+            QKeyEvent held(QEvent::KeyPress, key, Qt::NoModifier, QString(), true);
+            QCoreApplication::sendEvent(pip, &held);
+            QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier, QString(), true);
+            QCoreApplication::sendEvent(pip, &release);
+        }
+        QVERIFY2(stub.calls.isEmpty(), qPrintable(stub.calls.join(QLatin1Char(','))));
+        QQuickItem *timeline =
+            pictureInPictureItem(pip, QStringLiteral("pictureInPictureTimeline"));
+        QVERIFY(timeline);
+        QTRY_VERIFY(timeline->isVisible());
+        timeline->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(timeline->hasActiveFocus());
+        QCOMPARE(press(Qt::Key_Right), QStringList{QStringLiteral("seekRelative 10")});
+        QCOMPARE(press(Qt::Key_Left, Qt::ShiftModifier),
+                 QStringList{QStringLiteral("seekRelative -60")});
+        QCOMPARE(press(Qt::Key_Right, Qt::ShiftModifier),
+                 QStringList{QStringLiteral("seekRelative 60")});
+        QCOMPARE(press(Qt::Key_Up), QStringList{QStringLiteral("setVolume 55")});
+        QCOMPARE(press(Qt::Key_Down), QStringList{QStringLiteral("setVolume 50")});
+    }
+
     // A control that gives way to a smaller window hands the keyboard focus to Pause, so the keys never press a button that is out of sight
     void pictureInPictureFocusLeavesAControlThatGoes()
     {
@@ -2270,7 +2330,7 @@ class TestUiMiniPlayer : public UiTestCase {
         QTest::newRow("speed, then audio") << QStringLiteral("Speed") << QStringLiteral("Audio");
     }
 
-    // One menu opened while another closes keeps the keys: Down moves in it and seeks nothing
+    // One menu opened while another closes keeps the keys: Down moves in it and changes neither the position nor the volume
     void pictureInPictureMenuOpenedFromTheOtherKeepsTheKeys()
     {
         QFETCH(QString, first);
@@ -2304,7 +2364,8 @@ class TestUiMiniPlayer : public UiTestCase {
         stub.calls.clear();
         QTest::keyClick(pip, Qt::Key_Down);
         QTest::qWait(100);
-        QVERIFY2(!stub.calls.contains(QStringLiteral("seekRelative -60")),
+        QVERIFY2(stub.calls.filter(QStringLiteral("seekRelative")).isEmpty()
+                     && stub.calls.filter(QStringLiteral("setVolume")).isEmpty(),
                  qPrintable(stub.calls.join(u' ')));
         QVERIFY(next->property("opened").toBool());
     }

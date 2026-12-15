@@ -3,6 +3,24 @@
 // UI tests of the full player: the OSD, the pointer, full screen, keys, menus, the timeline, volume and playback info
 #include "UiHarness.h"
 
+namespace {
+// A press and a release of `key` as the window system sends them, with the scan code of the physical key and the flag of a held key
+void sendKey(QWindow *window, int key, Qt::KeyboardModifiers modifiers, quint32 scanCode,
+             const QString &text, bool autoRepeat = false)
+{
+    QKeyEvent press(QEvent::KeyPress, key, modifiers, scanCode, 0, 0, text, autoRepeat);
+    QCoreApplication::sendEvent(window, &press);
+    QKeyEvent release(QEvent::KeyRelease, key, modifiers, scanCode, 0, 0, text, autoRepeat);
+    QCoreApplication::sendEvent(window, &release);
+}
+
+// A held key: one more press of it that repeats
+void holdKey(QWindow *window, int key, Qt::KeyboardModifiers modifiers = Qt::NoModifier)
+{
+    sendKey(window, key, modifiers, 0, QString(), true);
+}
+} // namespace
+
 class TestUiPlayer : public UiTestCase {
     Q_OBJECT
 
@@ -777,14 +795,14 @@ class TestUiPlayer : public UiTestCase {
         QTest::qWait(500);
         QVERIFY(!osd->isVisible());
         stub.calls.clear();
-        for (const Qt::Key key : {Qt::Key_Space, Qt::Key_M, Qt::Key_Left, Qt::Key_Right, Qt::Key_Up,
-                                  Qt::Key_Down, Qt::Key_Minus, Qt::Key_Plus})
+        for (const Qt::Key key : {Qt::Key_Space, Qt::Key_M, Qt::Key_Left, Qt::Key_Right,
+                                  Qt::Key_Minus, Qt::Key_Plus, Qt::Key_Down, Qt::Key_Up})
             QTest::keyClick(ui.window, key);
-        // The stub starts at full volume: minus takes five off, plus puts them back
+        // The stub starts at full volume: minus and Down take five off, plus and Up put them back
         QCOMPARE(stub.calls,
                  QStringList({QStringLiteral("togglePause"), QStringLiteral("toggleMute"),
                               QStringLiteral("seekRelative -10"), QStringLiteral("seekRelative 10"),
-                              QStringLiteral("seekRelative 60"), QStringLiteral("seekRelative -60"),
+                              QStringLiteral("setVolume 95"), QStringLiteral("setVolume 100"),
                               QStringLiteral("setVolume 95"), QStringLiteral("setVolume 100")}));
         // A key shows the bars again (Space does not: it pauses, and the pause shows them), and so does a move of the pointer once they are gone
         QTRY_VERIFY(osd->isVisible());
@@ -2827,15 +2845,22 @@ class TestUiPlayer : public UiTestCase {
                 seeks << call;
         }
         QCOMPARE(seeks.constLast(), wanted);
-        // With the focus on the timeline the arrow keys seek as the page's do, once each
+        // With the focus on the timeline the arrow keys do what the page's do, once each: ten seconds, a minute with Shift, and Up and Down the volume
         timeline->forceActiveFocus(Qt::TabFocusReason);
         QTRY_VERIFY(timeline->hasActiveFocus());
         stub.calls.clear();
         QTest::keyClick(ui.window, Qt::Key_Right);
+        QTest::keyClick(ui.window, Qt::Key_Left, Qt::ShiftModifier);
         QTest::keyClick(ui.window, Qt::Key_Down);
         QTRY_COMPARE(stub.calls.count(QStringLiteral("seekRelative 10")), 1);
         QTRY_COMPARE(stub.calls.count(QStringLiteral("seekRelative -60")), 1);
+        QTRY_COMPARE(stub.calls.count(QStringLiteral("setVolume 95")), 1);
         QCOMPARE(stub.calls.count(QStringLiteral("seekRelative -10")), 0);
+        QTest::keyClick(ui.window, Qt::Key_Right, Qt::ShiftModifier);
+        QTest::keyClick(ui.window, Qt::Key_Up);
+        QTRY_COMPARE(stub.calls.count(QStringLiteral("seekRelative 60")), 1);
+        QTRY_COMPARE(stub.calls.count(QStringLiteral("setVolume 100")), 1);
+        QCOMPARE(stub.calls.count(QStringLiteral("seekRelative 10")), 1);
     }
 
     // A click on the timeline shows the clicked point from the press on and keeps it until the player reaches it: the handle never goes back to the old position while the seek is on its way
@@ -3173,7 +3198,7 @@ class TestUiPlayer : public UiTestCase {
         QQuickItem *speaker = ui.item(QStringLiteral("playerMuteButton"));
         QObject *popup = ui.popup(QStringLiteral("playerVolumePopup"));
         QVERIFY(speaker && popup);
-        // Keyboard focus on the speaker shows the slider; Up and Down change the volume and do not seek
+        // Keyboard focus on the speaker shows the slider; Up and Down change the volume a step each and do not seek
         speaker->forceActiveFocus(Qt::TabFocusReason);
         QTRY_VERIFY(popup->property("opened").toBool());
         QTest::keyClick(ui.window, Qt::Key_Up);
@@ -3202,11 +3227,11 @@ class TestUiPlayer : public UiTestCase {
         QVERIFY(!popup->property("opened").toBool());
         QCOMPARE(ui.window->activeFocusItem(), page);
         QTest::keyClick(ui.window, Qt::Key_Down);
-        QTRY_VERIFY(stub.calls.contains(QStringLiteral("seekRelative -60")));
+        QTRY_COMPARE(stub.volume, 40);
         // The bars coming back do not hand the speaker its focus back unseen: the keys stay with the page
         QTRY_VERIFY(osd->isVisible());
         QCOMPARE(ui.window->activeFocusItem(), page);
-        // Back on the speaker, Tab moving on lets the slider go, and Up seeks again
+        // Back on the speaker, Tab moving on lets the slider go, and Up still steps the volume, once
         timer->setProperty("interval", 5000);
         speaker->forceActiveFocus(Qt::TabFocusReason);
         QTRY_VERIFY(popup->property("opened").toBool());
@@ -3214,7 +3239,8 @@ class TestUiPlayer : public UiTestCase {
         QTRY_VERIFY(!speaker->property("visualFocus").toBool());
         QTRY_VERIFY(!popup->property("opened").toBool());
         QTest::keyClick(ui.window, Qt::Key_Up);
-        QTRY_VERIFY(stub.calls.contains(QStringLiteral("seekRelative 60")));
+        QTRY_COMPARE(stub.volume, 45);
+        QVERIFY(stub.calls.filter(QStringLiteral("seekRelative")).isEmpty());
     }
 
     // With the volume boost the player's limit is 200: the slider reaches it and the level label and the popup's width follow it
@@ -3695,9 +3721,17 @@ class TestUiPlayer : public UiTestCase {
         }
     }
 
-    // Space is no activity: the pause shows the bars, and after the resume only the short wait is left
-    void playerSpaceDoesNotWakeTheBarsButItsPauseShowsThem()
+    void playerPlayPauseKeyDoesNotWakeTheBarsButItsPauseShowsThem_data()
     {
+        QTest::addColumn<int>("key");
+        QTest::newRow("Space") << int(Qt::Key_Space);
+        QTest::newRow("K") << int(Qt::Key_K);
+    }
+
+    // Space and K are no activity: the pause shows the bars, and after the resume only the short wait is left; held, they do not toggle again
+    void playerPlayPauseKeyDoesNotWakeTheBarsButItsPauseShowsThem()
+    {
+        QFETCH(int, key);
         PlayerStub stub;
         Ui ui(m_home->path());
         ui.serveMovie();
@@ -3717,17 +3751,20 @@ class TestUiPlayer : public UiTestCase {
         // The full time of the bars is long: only the short wait can hide them after the resume
         timer->setProperty("interval", 20000);
         stub.calls.clear();
-        QTest::keyClick(ui.window, Qt::Key_Space);
+        QTest::keyClick(ui.window, Qt::Key(key));
         QCOMPARE(stub.calls, QStringList({QStringLiteral("togglePause")}));
         QVERIFY(stub.paused);
         QVERIFY(!timer->property("running").toBool());
         QTRY_VERIFY(osd->isVisible());
         QTest::qWait(600);
         QVERIFY(osd->isVisible());
-        QTest::keyClick(ui.window, Qt::Key_Space);
+        QTest::keyClick(ui.window, Qt::Key(key));
         QVERIFY(!stub.paused);
         QVERIFY(!timer->property("running").toBool());
         QTRY_VERIFY(!osd->isVisible());
+        holdKey(ui.window, key);
+        QCOMPARE(stub.calls.count(QStringLiteral("togglePause")), 2);
+        QVERIFY(!stub.paused);
         // Another key does wake them
         QTest::keyClick(ui.window, Qt::Key_M);
         QTRY_VERIFY(osd->isVisible());
@@ -4389,7 +4426,13 @@ class TestUiPlayer : public UiTestCase {
         QTest::keyClick(ui.window, Qt::Key_PageUp);
         QTest::keyClick(ui.window, Qt::Key_Up);
         QCOMPARE(flick->property("contentY").toReal(), 0.0);
-        // The panel took every one of them: the player did not seek or change the chapter
+        // End goes to the last rows and Home back to the first, without a seek to the start of the item
+        QTest::keyClick(ui.window, Qt::Key_End);
+        QTRY_COMPARE(flick->property("contentY").toReal(),
+                     flick->property("contentHeight").toReal() - flick->height());
+        QTest::keyClick(ui.window, Qt::Key_Home);
+        QCOMPARE(flick->property("contentY").toReal(), 0.0);
+        // The panel took every one of them: the player did not seek or change the volume or the chapter
         QVERIFY2(stub.calls.isEmpty(), qPrintable(stub.calls.join(QLatin1Char(','))));
 
         // A window tall enough for all of it while the area has the focus: its keys are the player's, and it stops taking Tab once the focus has left
@@ -4397,7 +4440,7 @@ class TestUiPlayer : public UiTestCase {
         QTRY_VERIFY(!flick->property("scrollable").toBool());
         QVERIFY(flick->hasActiveFocus());
         QTest::keyClick(ui.window, Qt::Key_Down);
-        QTRY_VERIFY(stub.calls.contains(QStringLiteral("seekRelative -60")));
+        QTRY_VERIFY(stub.calls.contains(QStringLiteral("setVolume 95")));
         QCOMPARE(flick->property("contentY").toReal(), 0.0);
         QTest::keyClick(ui.window, Qt::Key_Tab);
         QTRY_VERIFY(!flick->hasActiveFocus());
@@ -4619,7 +4662,7 @@ class TestUiPlayer : public UiTestCase {
         QTRY_VERIFY(!entry->isEnabled());
     }
 
-    // L loops the marked part, the period and the comma step a frame, Shift+I shows Playback Info and I alone still marks the start
+    // Shift+L loops the marked part, and held does not toggle it back; L alone skips forward, the period and the comma step a frame, Shift+I shows Playback Info and I alone still marks the start
     void playerLoopFrameStepAndInfoKeys()
     {
         PlayerStub stub;
@@ -4635,10 +4678,15 @@ class TestUiPlayer : public UiTestCase {
             stub.calls.clear();
             QTest::keyClick(ui.window, key, modifiers);
         };
-        press(Qt::Key_L);
+        press(Qt::Key_L, Qt::ShiftModifier);
         QCOMPARE(stub.calls, QStringList{QStringLiteral("setClipLooping true")});
-        press(Qt::Key_L);
+        holdKey(ui.window, Qt::Key_L, Qt::ShiftModifier);
+        QCOMPARE(stub.calls, QStringList{QStringLiteral("setClipLooping true")});
+        press(Qt::Key_L, Qt::ShiftModifier);
         QCOMPARE(stub.calls, QStringList{QStringLiteral("setClipLooping false")});
+        press(Qt::Key_L);
+        QCOMPARE(stub.calls, QStringList{QStringLiteral("seekRelative 10")});
+        QVERIFY(!stub.clipLooping);
         press(Qt::Key_Period);
         QCOMPARE(stub.calls, QStringList{QStringLiteral("frameStep")});
         press(Qt::Key_Comma);
@@ -4670,7 +4718,7 @@ class TestUiPlayer : public UiTestCase {
         QTRY_VERIFY(!menu->property("visible").toBool());
     }
 
-    // Z and X step the subtitle delay, Shift in half seconds, Ctrl+- and Ctrl++ the audio delay and Ctrl+0 clears it; each says the new value over the picture, the limits are ten seconds, and a renderer takes none of it
+    // Z and X step the subtitle delay, and so do G and H, Shift in half seconds, held they go on; Ctrl+- and Ctrl++ the audio delay and Ctrl+0 clears it; each says the new value over the picture, the limits are ten seconds, and a renderer takes none of it
     void playerDelayKeysStepTheDelaysAndSayTheValue()
     {
         PlayerStub stub;
@@ -4706,6 +4754,21 @@ class TestUiPlayer : public UiTestCase {
         QCOMPARE(stub.calls, QStringList{QStringLiteral("adjustSubtitleDelay 0.8")});
         press(Qt::Key_Z, Qt::ShiftModifier);
         QCOMPARE(stub.calls, QStringList{QStringLiteral("adjustSubtitleDelay -0.2")});
+        // G earlier and H later, as Z and X
+        press(Qt::Key_H);
+        QCOMPARE(stub.calls, QStringList{QStringLiteral("adjustSubtitleDelay 0.4")});
+        press(Qt::Key_G);
+        QCOMPARE(stub.calls, QStringList{QStringLiteral("adjustSubtitleDelay 0.2")});
+        press(Qt::Key_H, Qt::ShiftModifier);
+        QCOMPARE(stub.calls, QStringList{QStringLiteral("adjustSubtitleDelay 0.8")});
+        press(Qt::Key_G, Qt::ShiftModifier);
+        QCOMPARE(stub.calls, QStringList{QStringLiteral("adjustSubtitleDelay -0.2")});
+        // A held key goes on stepping
+        stub.calls.clear();
+        holdKey(ui.window, Qt::Key_H);
+        holdKey(ui.window, Qt::Key_Z);
+        QCOMPARE(stub.calls, (QStringList{QStringLiteral("adjustSubtitleDelay 0.4"),
+                                          QStringLiteral("adjustSubtitleDelay 0.2")}));
 
         // The audio: Ctrl+- earlier, Ctrl++ and Ctrl+= later, Ctrl+0 back to none
         stub.audioDelay = 0.3;
@@ -4740,11 +4803,332 @@ class TestUiPlayer : public UiTestCase {
         // A renderer has no such delay
         stub.casting = true;
         Q_EMIT stub.changed();
-        press(Qt::Key_X);
-        press(Qt::Key_Plus, Qt::ControlModifier);
+        stub.calls.clear();
+        QTest::keyClick(ui.window, Qt::Key_X);
+        QTest::keyClick(ui.window, Qt::Key_H);
+        QTest::keyClick(ui.window, Qt::Key_Plus, Qt::ControlModifier);
         QTest::qWait(200);
         QVERIFY(!stub.calls.contains(QStringLiteral("adjustSubtitleDelay 0.1")));
         QVERIFY2(stub.calls.isEmpty(), qPrintable(stub.calls.join(QLatin1Char(','))));
+        QVERIFY(!notice->isVisible());
+    }
+
+    // Up and Down step the volume as plus and minus do, unmuting on the way up, and seek no more; held, they go on stepping
+    void playerUpAndDownStepTheVolume()
+    {
+        PlayerStub stub;
+        stub.volume = 50;
+        Ui ui(m_home->path());
+        ui.serveMovie();
+        QVERIFY(ui.load());
+        QVERIFY(ui.signIn());
+        QQuickItem *page = openPlayer(ui, stub);
+        QVERIFY(page);
+        page->findChild<QObject *>(QStringLiteral("playerChromeTimer"))
+            ->setProperty("interval", 600000);
+        const auto press = [&](Qt::Key key, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+            stub.calls.clear();
+            QTest::keyClick(ui.window, key, modifiers);
+            return stub.calls;
+        };
+        QQuickItem *notice = ui.item(QStringLiteral("playerVolumeNotice"));
+        QVERIFY(notice && !notice->isVisible());
+        QCOMPARE(press(Qt::Key_Up), QStringList{QStringLiteral("setVolume 55")});
+        // The level shows over the picture, as for the wheel
+        QTRY_VERIFY(notice->isVisible());
+        QVERIFY2(notice->property("text").toString().startsWith(QStringLiteral("Volume")),
+                 qPrintable(notice->property("text").toString()));
+        QCOMPARE(press(Qt::Key_Plus), QStringList{QStringLiteral("setVolume 60")});
+        QCOMPARE(press(Qt::Key_Down), QStringList{QStringLiteral("setVolume 55")});
+        QCOMPARE(press(Qt::Key_Minus), QStringList{QStringLiteral("setVolume 50")});
+        stub.muted = true;
+        Q_EMIT stub.changed();
+        QCOMPARE(press(Qt::Key_Up),
+                 QStringList({QStringLiteral("toggleMute"), QStringLiteral("setVolume 55")}));
+        stub.muted = false;
+        Q_EMIT stub.changed();
+        stub.calls.clear();
+        holdKey(ui.window, Qt::Key_Up);
+        holdKey(ui.window, Qt::Key_Down);
+        holdKey(ui.window, Qt::Key_Down);
+        QCOMPARE(stub.calls,
+                 QStringList({QStringLiteral("setVolume 60"), QStringLiteral("setVolume 55"),
+                              QStringLiteral("setVolume 50")}));
+        // A renderer without volume control has no level to say
+        stub.casting = true;
+        stub.castHasVolume = false;
+        Q_EMIT stub.changed();
+        QTRY_VERIFY_WITH_TIMEOUT(!notice->isVisible(), 5000);
+        QTest::keyClick(ui.window, Qt::Key_Up);
+        QVERIFY(!notice->isVisible());
+        stub.castHasVolume = true;
+        Q_EMIT stub.changed();
+        QTest::keyClick(ui.window, Qt::Key_Up);
+        QVERIFY(notice->isVisible());
+    }
+
+    // Left and J skip back ten seconds, Right and L forward, Shift with an arrow a minute; held, each goes on seeking
+    void playerSeekKeysSkipTenSecondsOrAMinute()
+    {
+        PlayerStub stub;
+        Ui ui(m_home->path());
+        ui.serveMovie();
+        QVERIFY(ui.load());
+        QVERIFY(ui.signIn());
+        QQuickItem *page = openPlayer(ui, stub);
+        QVERIFY(page);
+        page->findChild<QObject *>(QStringLiteral("playerChromeTimer"))
+            ->setProperty("interval", 600000);
+        struct Seek {
+            Qt::Key key = Qt::Key_unknown;
+            Qt::KeyboardModifiers modifiers;
+            const char *call = nullptr;
+        };
+        for (const Seek &seek : {Seek{Qt::Key_Left, Qt::NoModifier, "seekRelative -10"},
+                                 Seek{Qt::Key_Right, Qt::NoModifier, "seekRelative 10"},
+                                 Seek{Qt::Key_J, Qt::NoModifier, "seekRelative -10"},
+                                 Seek{Qt::Key_L, Qt::NoModifier, "seekRelative 10"},
+                                 Seek{Qt::Key_Left, Qt::ShiftModifier, "seekRelative -60"},
+                                 Seek{Qt::Key_Right, Qt::ShiftModifier, "seekRelative 60"}}) {
+            const QStringList once{QString::fromLatin1(seek.call)};
+            stub.calls.clear();
+            QTest::keyClick(ui.window, seek.key, seek.modifiers);
+            QVERIFY2(stub.calls == once, qPrintable(stub.calls.join(QLatin1Char(','))));
+            stub.calls.clear();
+            holdKey(ui.window, seek.key, seek.modifiers);
+            QVERIFY2(stub.calls == once, qPrintable(stub.calls.join(QLatin1Char(','))));
+        }
+    }
+
+    // The Pause key pauses what plays and never resumes; held, it does nothing more
+    void playerPauseKeyOnlyPauses()
+    {
+        PlayerStub stub;
+        Ui ui(m_home->path());
+        ui.serveMovie();
+        QVERIFY(ui.load());
+        QVERIFY(ui.signIn());
+        QQuickItem *page = openPlayer(ui, stub);
+        QVERIFY(page);
+        page->findChild<QObject *>(QStringLiteral("playerChromeTimer"))
+            ->setProperty("interval", 600000);
+        QVERIFY(!stub.paused);
+        stub.calls.clear();
+        QTest::keyClick(ui.window, Qt::Key_Pause);
+        QCOMPARE(stub.calls, QStringList{QStringLiteral("pause")});
+        QVERIFY(stub.paused);
+        stub.calls.clear();
+        QTest::keyClick(ui.window, Qt::Key_Pause);
+        QVERIFY2(stub.calls.isEmpty(), qPrintable(stub.calls.join(QLatin1Char(','))));
+        QVERIFY(stub.paused);
+        // Resumed by something else, a held Pause leaves it playing
+        stub.resume();
+        stub.calls.clear();
+        holdKey(ui.window, Qt::Key_Pause);
+        QVERIFY2(stub.calls.isEmpty(), qPrintable(stub.calls.join(QLatin1Char(','))));
+        QVERIFY(!stub.paused);
+    }
+
+    // Home goes to the start and a digit, on the top row or the keypad, to that many tenths of the item, where the timeline could seek; End does nothing, Ctrl+0 still clears the audio delay, and a held key seeks no more
+    void playerHomeAndDigitsSeekToAPartOfTheItem()
+    {
+        PlayerStub stub;
+        // Two hours, so that a tenth is 720 seconds
+        stub.durationTicks = 72000000000;
+        stub.positionTicks = 600 * 10000000LL;
+        stub.audioDelay = 0.3;
+        Ui ui(m_home->path());
+        ui.serveMovie();
+        QVERIFY(ui.load());
+        QVERIFY(ui.signIn());
+        QQuickItem *page = openPlayer(ui, stub);
+        QVERIFY(page);
+        page->findChild<QObject *>(QStringLiteral("playerChromeTimer"))
+            ->setProperty("interval", 600000);
+        const auto press = [&](Qt::Key key, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+            stub.calls.clear();
+            QTest::keyClick(ui.window, key, modifiers);
+            return stub.calls;
+        };
+        const auto seekTo = [](qint64 seconds) {
+            return QStringList{QStringLiteral("seek %1").arg(seconds * 10000000LL)};
+        };
+        QCOMPARE(press(Qt::Key_Home), seekTo(0));
+        QCOMPARE(press(Qt::Key_3), seekTo(2160));
+        QCOMPARE(press(Qt::Key_3, Qt::KeypadModifier), seekTo(2160));
+        QCOMPARE(press(Qt::Key_9), seekTo(6480));
+        QCOMPARE(press(Qt::Key_0), seekTo(0));
+        QCOMPARE(press(Qt::Key_7, Qt::KeypadModifier), seekTo(5040));
+        QCOMPARE(press(Qt::Key_0, Qt::KeypadModifier), seekTo(0));
+        // End stays unbound: a stray press would end the item and mark it played
+        QVERIFY(press(Qt::Key_End).isEmpty());
+        // Ctrl+0 is the window's: the audio delay back to none, and no seek
+        QCOMPARE(press(Qt::Key_0, Qt::ControlModifier),
+                 QStringList{QStringLiteral("adjustAudioDelay 0")});
+        stub.calls.clear();
+        holdKey(ui.window, Qt::Key_3);
+        holdKey(ui.window, Qt::Key_3, Qt::KeypadModifier);
+        holdKey(ui.window, Qt::Key_Home);
+        QVERIFY2(stub.calls.isEmpty(), qPrintable(stub.calls.join(QLatin1Char(','))));
+        // Without a known length, or where nothing can seek, a digit does nothing
+        stub.durationTicks = 0;
+        Q_EMIT stub.changed();
+        QVERIFY(press(Qt::Key_3).isEmpty());
+        stub.durationTicks = 72000000000;
+        stub.canSeek = false;
+        Q_EMIT stub.changed();
+        QVERIFY(press(Qt::Key_3).isEmpty());
+        QVERIFY(press(Qt::Key_3, Qt::KeypadModifier).isEmpty());
+    }
+
+    // Shift+N and Shift+P go to the next and the previous item where the buttons would, once however long they are held; N and P alone do nothing, and Ctrl+Shift+P stays the window's
+    void playerShiftNAndShiftPStepTheItems()
+    {
+        PlayerStub stub;
+        Ui ui(m_home->path());
+        ui.serveMovie();
+        QVERIFY(ui.load());
+        QVERIFY(ui.signIn());
+        QQuickItem *page = openPlayer(ui, stub);
+        QVERIFY(page);
+        page->findChild<QObject *>(QStringLiteral("playerChromeTimer"))
+            ->setProperty("interval", 600000);
+        const auto press = [&](Qt::Key key, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+            stub.calls.clear();
+            QTest::keyClick(ui.window, key, modifiers);
+            return stub.calls;
+        };
+        // Nowhere to go, as without the buttons
+        QVERIFY(press(Qt::Key_N, Qt::ShiftModifier).isEmpty());
+        QVERIFY(press(Qt::Key_P, Qt::ShiftModifier).isEmpty());
+        stub.hasNext = true;
+        stub.hasPrevious = true;
+        Q_EMIT stub.changed();
+        QCOMPARE(press(Qt::Key_N, Qt::ShiftModifier), QStringList{QStringLiteral("next")});
+        QCOMPARE(press(Qt::Key_P, Qt::ShiftModifier), QStringList{QStringLiteral("previous")});
+        QVERIFY(press(Qt::Key_N).isEmpty());
+        QVERIFY(press(Qt::Key_P).isEmpty());
+        QVERIFY(press(Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier).isEmpty());
+        stub.calls.clear();
+        holdKey(ui.window, Qt::Key_N, Qt::ShiftModifier);
+        holdKey(ui.window, Qt::Key_P, Qt::ShiftModifier);
+        QVERIFY2(stub.calls.isEmpty(), qPrintable(stub.calls.join(QLatin1Char(','))));
+    }
+
+    // The speed keys step through the speeds of Playback Speed: < and >, whether Shift with the comma and the period of a US layout or the key beside Shift of an ISO one, and Shift with the comma and the period keys of any layout, told by their place (an Italian layout types ; and : there); a speed between two steps goes to the next one, the comma and the period alone still step a frame, a held key steps no further, and a cast or a SyncPlay group takes none of it
+    void playerSpeedKeysStepThroughTheSpeeds()
+    {
+        PlayerStub stub;
+        Ui ui(m_home->path());
+        ui.serveMovie();
+        QVERIFY(ui.load());
+        QVERIFY(ui.signIn());
+        QQuickItem *page = openPlayer(ui, stub);
+        QVERIFY(page);
+        page->findChild<QObject *>(QStringLiteral("playerChromeTimer"))
+            ->setProperty("interval", 600000);
+        // The XKB keycodes of the comma and the period keys on Linux: evdev's 51 and 52 plus 8
+        constexpr quint32 commaKey = 59;
+        constexpr quint32 periodKey = 60;
+        const auto at = [&stub](double rate) {
+            stub.rate = rate;
+            Q_EMIT stub.changed();
+        };
+        const auto press = [&](Qt::Key key, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+            stub.calls.clear();
+            QTest::keyClick(ui.window, key, modifiers);
+            return stub.calls;
+        };
+        const auto pressAt = [&](int key, Qt::KeyboardModifiers modifiers, quint32 scanCode,
+                                 const QString &text) {
+            stub.calls.clear();
+            sendKey(ui.window, key, modifiers, scanCode, text);
+            return stub.calls;
+        };
+        const QStringList faster{QStringLiteral("setRate 1.25")};
+        const QStringList slower{QStringLiteral("setRate 0.75")};
+        at(1);
+        QQuickItem *notice = ui.item(QStringLiteral("playerVolumeNotice"));
+        QVERIFY(notice && !notice->isVisible());
+        QCOMPARE(press(Qt::Key_Greater, Qt::ShiftModifier), faster);
+        // The new speed shows over the picture
+        QTRY_VERIFY(notice->isVisible());
+        QCOMPARE(notice->property("text").toString(),
+                 QStringLiteral("Playback speed: %1×").arg(QLocale().toString(1.25)));
+        QCOMPARE(press(Qt::Key_Less, Qt::ShiftModifier), slower);
+        QCOMPARE(press(Qt::Key_Less), slower);
+        QCOMPARE(pressAt(Qt::Key_Greater, Qt::ShiftModifier, periodKey, QStringLiteral(">")),
+                 faster);
+        QCOMPARE(pressAt(Qt::Key_Less, Qt::ShiftModifier, commaKey, QStringLiteral("<")), slower);
+        QCOMPARE(pressAt(Qt::Key_Colon, Qt::ShiftModifier, periodKey, QStringLiteral(":")), faster);
+        QCOMPARE(pressAt(Qt::Key_Semicolon, Qt::ShiftModifier, commaKey, QStringLiteral(";")),
+                 slower);
+        QCOMPARE(pressAt(Qt::Key_Period, Qt::NoModifier, periodKey, QStringLiteral(".")),
+                 QStringList{QStringLiteral("frameStep")});
+        QCOMPARE(pressAt(Qt::Key_Comma, Qt::NoModifier, commaKey, QStringLiteral(",")),
+                 QStringList{QStringLiteral("frameBackStep")});
+        // What Shift writes on these keys keeps its own meaning: the period on AZERTY's comma key, the letters G and H of Bépo
+        QCOMPARE(pressAt(Qt::Key_Period, Qt::ShiftModifier, commaKey, QStringLiteral(".")),
+                 QStringList{QStringLiteral("frameStep")});
+        for (const auto &[key, scanCode, text] :
+             {std::tuple{Qt::Key_G, commaKey, QStringLiteral("G")},
+              std::tuple{Qt::Key_H, periodKey, QStringLiteral("H")}}) {
+            const QStringList calls = pressAt(key, Qt::ShiftModifier, scanCode, text);
+            QVERIFY2(calls.size() == 1 && calls.constFirst().startsWith(u"adjustSubtitleDelay"),
+                     qPrintable(calls.join(QLatin1Char(','))));
+        }
+        // Up the whole list from the slowest
+        QStringList steps;
+        at(0.5);
+        for (int step = 0; step < 7; ++step) {
+            const QStringList calls = press(Qt::Key_Greater, Qt::ShiftModifier);
+            QCOMPARE(calls.size(), 1);
+            steps << calls.constFirst();
+            at(calls.constFirst().section(u' ', 1).toDouble());
+        }
+        QCOMPARE(steps, QStringList({QStringLiteral("setRate 0.75"), QStringLiteral("setRate 1"),
+                                     QStringLiteral("setRate 1.25"), QStringLiteral("setRate 1.5"),
+                                     QStringLiteral("setRate 2"), QStringLiteral("setRate 3"),
+                                     QStringLiteral("setRate 4")}));
+        // Past the ends there is nothing faster or slower, and a key that changes nothing says nothing (once the notice of an earlier press has gone)
+        const auto quiet = [&] {
+            return QTest::qWaitFor([&] { return !notice->isVisible(); }, 5000);
+        };
+        QVERIFY(quiet());
+        const QStringList top = press(Qt::Key_Greater, Qt::ShiftModifier);
+        QVERIFY2(top.isEmpty(), qPrintable(top.join(QLatin1Char(','))));
+        QVERIFY(!notice->isVisible());
+        at(0.5);
+        const QStringList bottom = press(Qt::Key_Less, Qt::ShiftModifier);
+        QVERIFY2(bottom.isEmpty(), qPrintable(bottom.join(QLatin1Char(','))));
+        QVERIFY(!notice->isVisible());
+        // A speed that is no step, which the default speed setting allows
+        at(1.1);
+        QCOMPARE(press(Qt::Key_Greater, Qt::ShiftModifier), faster);
+        QCOMPARE(press(Qt::Key_Less, Qt::ShiftModifier), QStringList{QStringLiteral("setRate 1")});
+        // Held, the keys do not run through the list
+        at(1);
+        stub.calls.clear();
+        holdKey(ui.window, Qt::Key_Greater, Qt::ShiftModifier);
+        holdKey(ui.window, Qt::Key_Less);
+        sendKey(ui.window, Qt::Key_Colon, Qt::ShiftModifier, periodKey, QStringLiteral(":"), true);
+        QVERIFY2(stub.calls.isEmpty(), qPrintable(stub.calls.join(QLatin1Char(','))));
+        // A cast has no local rate
+        stub.casting = true;
+        Q_EMIT stub.changed();
+        QVERIFY(quiet());
+        QVERIFY(press(Qt::Key_Greater, Qt::ShiftModifier).isEmpty());
+        QVERIFY(
+            pressAt(Qt::Key_Semicolon, Qt::ShiftModifier, commaKey, QStringLiteral(";")).isEmpty());
+        QVERIFY(!notice->isVisible());
+        stub.casting = false;
+        Q_EMIT stub.changed();
+        // A group the playback follows plays at its own pace
+        QVERIFY(syncPlayJoined(ui));
+        QTRY_VERIFY(page->property("groupFollowing").toBool());
+        QVERIFY(quiet());
+        QVERIFY(press(Qt::Key_Greater, Qt::ShiftModifier).isEmpty());
+        QVERIFY(press(Qt::Key_Less).isEmpty());
         QVERIFY(!notice->isVisible());
     }
 

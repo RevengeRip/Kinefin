@@ -243,8 +243,8 @@ Kirigami.Page {
     }
     function stepVolume(steps) {
         page.shell.stepVolume(steps);
-        // The slider says the same level: the notice is only for when the wheel turns with the slider out of sight
-        if (!volumePopup.opened) {
+        // The slider says the same level: the notice is only for when the wheel or a key steps with the slider out of sight, and a renderer without volume control has no level to say
+        if (!volumePopup.opened && (!page.player.casting || page.player.castHasVolume)) {
             volumeNotice.custom = "";
             volumeNoticeTimer.restart();
         }
@@ -254,6 +254,25 @@ Kirigami.Page {
     function playerAction(name) {
         page.shell.playerAction(name);
         page.wakeChrome();
+    }
+    // Home and the digits, as on jellyfin-web's player: that many tenths of the item, 0 being its start, through the timeline so its handle shows the target at once
+    function seekToTenths(tenths) {
+        if (page.player.canSeek && (tenths === 0 || page.player.durationTicks > 0))
+            timeline.seekTo(page.player.durationTicks / 10000000 * tenths / 10);
+    }
+    // The XKB keycodes of the comma and period keys (evdev 51 and 52 plus 8), the same on Wayland and X11
+    readonly property int commaKeycode: 59
+    readonly property int periodKeycode: 60
+    // A speed key, -1 down and 1 up, else 0: jellyfin-web's are Shift with the comma and period keys, matched by position whatever the layout writes there (; and : on an Italian one), plus < and > wherever the layout has them (the key beside the left Shift on an ISO keyboard)
+    function speedKeyStep(event) {
+        if (event.key === Qt.Key_Less)
+            return -1;
+        if (event.key === Qt.Key_Greater)
+            return 1;
+        // A key that writes a comma or a period steps a frame, also where Shift writes it on these keys (AZERTY), and a letter from A to Z keeps its own meaning (Bépo has G and H there); any other character there is a speed key, by position, as on jellyfin-web
+        if (!(event.modifiers & Qt.ShiftModifier) || event.key === Qt.Key_Comma || event.key === Qt.Key_Period || (event.key >= Qt.Key_A && event.key <= Qt.Key_Z))
+            return 0;
+        return event.nativeScanCode === page.commaKeycode ? -1 : event.nativeScanCode === page.periodKeycode ? 1 : 0;
     }
     // The commands and labels the bars and the context menu share
     readonly property bool canTogglePause: page.player.active && !page.player.loading
@@ -334,35 +353,86 @@ Kirigami.Page {
         // A combination belongs to the window's shortcuts (Ctrl+Q, Alt+Left)
         if (!page.isShowing || (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)))
             return;
-        // A held key repeats the seeks only: a toggle would flicker
-        if (event.isAutoRepeat && (event.key === Qt.Key_Space || event.key === Qt.Key_M || event.key === Qt.Key_F || event.key === Qt.Key_L || (event.key === Qt.Key_I && (event.modifiers & Qt.ShiftModifier)) || event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)))) {
+        const shift = (event.modifiers & Qt.ShiftModifier) !== 0;
+        const speedStep = page.speedKeyStep(event);
+        const digit = event.key >= Qt.Key_0 && event.key <= Qt.Key_9;
+        // A held key repeats the seeks and the steps only: a toggle would flicker, and a jump to a place, an item or a speed would run on
+        if (event.isAutoRepeat && (speedStep !== 0 || digit || [Qt.Key_Space, Qt.Key_K, Qt.Key_Pause, Qt.Key_M, Qt.Key_F, Qt.Key_Home, Qt.Key_Menu].includes(event.key) || (shift && [Qt.Key_I, Qt.Key_L, Qt.Key_N, Qt.Key_P, Qt.Key_F10].includes(event.key)))) {
+            event.accepted = true;
+            return;
+        }
+        // Before the frame steps: Shift with the comma or period key is a speed key on any layout
+        if (speedStep !== 0) {
+            const rate = speedMenu.stepRate(speedStep);
+            if (rate !== undefined)
+                page.showNotice(KI18n.i18nc("@info:status %1 is the playback speed factor", "Playback speed: %1×", rate));
+            page.wakeChrome();
             event.accepted = true;
             return;
         }
         switch (event.key) {
-        // Space is no activity: the pause hold shows the bars and a resume lets them go
+        // Space and K are no activity: the pause hold shows the bars and a resume lets them go; the Pause key only pauses, as the remote's pause command does
         case Qt.Key_Space:
+        case Qt.Key_K:
             page.shell.playerAction("playpause");
+            event.accepted = true;
+            return;
+        case Qt.Key_Pause:
+            page.shell.playerAction("pause");
             event.accepted = true;
             return;
         case Qt.Key_M: page.playerAction("togglemute"); break;
         case Qt.Key_F: page.playerAction("togglefullscreen"); break;
         // Shift+I shows or hides Playback Info; I alone marks the clip start
         case Qt.Key_I:
-            if (!(event.modifiers & Qt.ShiftModifier))
+            if (!shift)
                 page.player.markClipStart();
             else
                 page.playbackInfoShown = !page.playbackInfoShown;
             break;
         case Qt.Key_O: page.player.markClipEnd(); break;
-        case Qt.Key_Left: page.playerAction("rewind"); break;
-        case Qt.Key_Right: page.playerAction("fastforward"); break;
-        // The minute seeks have no command name: only the keyboard has them
-        case Qt.Key_Up: page.player.seekRelative(60); break;
-        case Qt.Key_Down: page.player.seekRelative(-60); break;
+        // As on jellyfin-web's player: Left, Right, J and L skip 10 s, Shift with Left or Right a minute (a seek only the keyboard has, with no command name), Up and Down step the volume
+        case Qt.Key_Left:
+            if (shift)
+                page.player.seekRelative(-60);
+            else
+                page.playerAction("rewind");
+            break;
+        case Qt.Key_Right:
+            if (shift)
+                page.player.seekRelative(60);
+            else
+                page.playerAction("fastforward");
+            break;
+        case Qt.Key_J: page.playerAction("rewind"); break;
+        // Shift+L loops the marked part, which is mpv's L
+        case Qt.Key_L:
+            if (shift)
+                page.player.setClipLooping(!page.player.clipLooping);
+            else
+                page.playerAction("fastforward");
+            break;
+        // The volume keys say the level over the picture, as the wheel does
+        case Qt.Key_Up: page.stepVolume(1); break;
+        case Qt.Key_Down: page.stepVolume(-1); break;
+        // End stays unbound: one stray press would end the item and mark it played
+        case Qt.Key_Home: page.seekToTenths(0); break;
         // As mpv's own keys: Page Up goes on to the next chapter
         case Qt.Key_PageUp: page.player.stepChapter(1); break;
         case Qt.Key_PageDown: page.player.stepChapter(-1); break;
+        // Shift+N and Shift+P as on jellyfin-web's player, with the rules of Next and Previous; N and P alone do nothing
+        case Qt.Key_N:
+            if (!shift)
+                return;
+            if (page.player.hasNext)
+                page.playerAction("next");
+            break;
+        case Qt.Key_P:
+            if (!shift)
+                return;
+            if (page.player.hasPrevious)
+                page.playerAction("previous");
+            break;
         // Play Now on the Up Next card, the remote's select included; without the card Return does nothing here
         case Qt.Key_Return:
         case Qt.Key_Enter:
@@ -371,24 +441,30 @@ Kirigami.Page {
             page.player.playUpNext();
             break;
         case Qt.Key_Plus:
-        case Qt.Key_Equal: page.playerAction("volumeup"); break;
-        case Qt.Key_Minus: page.playerAction("volumedown"); break;
-        // As mpv's own keys: L loops the marked part, the period steps a frame forward and the comma one back
-        case Qt.Key_L: page.player.setClipLooping(!page.player.clipLooping); break;
+        case Qt.Key_Equal: page.stepVolume(1); break;
+        case Qt.Key_Minus: page.stepVolume(-1); break;
+        // As mpv's own keys: the period steps a frame forward and the comma one back
         case Qt.Key_Period: page.player.frameStep(); break;
         case Qt.Key_Comma: page.player.frameBackStep(); break;
-        // As mpv's own keys: Z moves the subtitles earlier and X later, Shift in steps of half a second (the audio delay is on Ctrl+- and Ctrl++, which are shortcuts of the window)
-        case Qt.Key_Z: page.stepDelay(false, event.modifiers & Qt.ShiftModifier ? -0.5 : -0.1); break;
-        case Qt.Key_X: page.stepDelay(false, event.modifiers & Qt.ShiftModifier ? 0.5 : 0.1); break;
+        // Z and X as mpv's, G and H as jellyfin-web's keys move them in Jellyfin Desktop (its browser player goes the other way): the subtitles earlier and later, Shift in steps of half a second (the audio delay is on Ctrl+- and Ctrl++, which are shortcuts of the window)
+        case Qt.Key_Z:
+        case Qt.Key_G: page.stepDelay(false, shift ? -0.5 : -0.1); break;
+        case Qt.Key_X:
+        case Qt.Key_H: page.stepDelay(false, shift ? 0.5 : 0.1); break;
         // The Menu key and Shift+F10 open the context menu at the centre of the video
         case Qt.Key_F10:
-            if (!(event.modifiers & Qt.ShiftModifier))
+            if (!shift)
                 return;
         // fall through
         case Qt.Key_Menu:
             page.showContextMenu(page.availableWidth / 2, page.availableHeight / 2);
             break;
-        default: return;
+        // The digits of the top row and of the keypad (Ctrl+0 is a shortcut of the window)
+        default:
+            if (!digit)
+                return;
+            page.seekToTenths(event.key - Qt.Key_0);
+            break;
         }
         page.wakeChrome();
         event.accepted = true;
@@ -638,7 +714,7 @@ Kirigami.Page {
             interval: 4000
         }
     }
-    // The wheel changes the volume with the slider out of sight: a short percentage in the middle says where it stands
+    // The wheel and the volume keys change the volume with the slider out of sight: a short percentage in the middle says where it stands
     Controls.Label {
         id: volumeNotice
         objectName: "playerVolumeNotice"
@@ -654,8 +730,8 @@ Kirigami.Page {
             radius: Kirigami.Units.cornerRadius
         }
         padding: Kirigami.Units.largeSpacing
-        // The volume's percentage repeats the slider; a delay change has nothing else to say it, so a screen reader is told
-        Accessible.ignored: custom.length === 0
+        // The volume's percentage repeats the slider while it is open; otherwise the notice is the only place that says it, so a screen reader is told
+        Accessible.ignored: custom.length === 0 && volumePopup.opened
         Accessible.role: Accessible.AlertMessage
         Accessible.name: text
         Timer {
@@ -1149,11 +1225,9 @@ Kirigami.Page {
                         enabled: page.player.canSeek && page.player.durationTicks > 0
                         from: 0
                         to: Math.max(1, page.player.durationTicks / 10000000)
-                        // No step size: a drag would land on its multiples (and the style would draw a tick mark at each); with the focus here the arrow keys seek as the page's do
-                        Keys.onLeftPressed: { page.player.seekRelative(-10); page.wakeChrome(); }
-                        Keys.onRightPressed: { page.player.seekRelative(10); page.wakeChrome(); }
-                        Keys.onUpPressed: { page.player.seekRelative(60); page.wakeChrome(); }
-                        Keys.onDownPressed: { page.player.seekRelative(-60); page.wakeChrome(); }
+                        // No step size: a drag would land on its multiples (and the style would draw a tick mark at each); with the focus here Left and Right seek as the page's do, and Up and Down, which a horizontal slider leaves alone, go on to the page
+                        Keys.onLeftPressed: event => { page.player.seekRelative(event.modifiers & Qt.ShiftModifier ? -60 : -10); page.wakeChrome(); }
+                        Keys.onRightPressed: event => { page.player.seekRelative(event.modifiers & Qt.ShiftModifier ? 60 : 10); page.wakeChrome(); }
                         property real dragSeconds: 0
                         // Where the user asked to go, from the first move of a drag until the player reports a position near it (or the timeout), -1 for none: the handle shows it instead of the old position, which stays until the seek lands
                         property real targetSeconds: -1
@@ -1461,7 +1535,7 @@ Kirigami.Page {
                         text: KI18n.i18n("Next")
                         onClicked: page.skipNext()
                     }
-                    // A click mutes; hover, keyboard focus or a long press show the volume slider; the wheel and, with the focus here, Up and Down change the volume by five
+                    // A click mutes; hover, keyboard focus or a long press show the volume slider; the wheel changes the volume by five, as Up and Down do anywhere in the player
                     OsdButton {
                         id: muteButton
                         objectName: "playerMuteButton"
@@ -1478,8 +1552,6 @@ Kirigami.Page {
                         onPressAndHold: page.showVolume()
                         onHoveredChanged: hovered ? page.showVolume() : volumeCloser.restart()
                         onVisualFocusChanged: visualFocus ? page.showVolume() : volumeCloser.restart()
-                        Keys.onUpPressed: event => { page.stepVolume(1); event.accepted = true; }
-                        Keys.onDownPressed: event => { page.stepVolume(-1); event.accepted = true; }
                         VolumeWheel {
                             anchors.fill: parent
                             onStepped: steps => page.stepVolume(steps)

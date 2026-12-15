@@ -131,6 +131,12 @@ Controls.ApplicationWindow {
         if (player?.canSeek)
             player.seekRelative(seconds);
     }
+    // Home and the digits, as in the full player: that many tenths of the item, 0 being its start
+    function seekToTenths(tenths) {
+        touched();
+        if (player?.canSeek && (tenths === 0 || player.durationTicks > 0))
+            timeline.seekTo(player.durationTicks / 10000000 * tenths / 10);
+    }
 
     // Not transient, or minimising the main window would take this one with it
     transientParent: null
@@ -231,13 +237,26 @@ Controls.ApplicationWindow {
         id: keys
         anchors.fill: parent
         focus: true
-        // The full player's keys: Space pauses, the arrows seek, Page Up and Page Down step the chapters, M mutes, plus and minus step the volume
-        Keys.onSpacePressed: pip.shell.playerAction("playpause")
+        // The full player's transport keys: Space and K play or pause, the Pause key only pauses, Left, Right, J and L skip 10 s and Shift with Left or Right a minute, Home and the digits jump, Page Up and Page Down step the chapters, M mutes, Up, Down, plus and minus step the volume
+        Keys.onSpacePressed: event => {
+            if (!event.isAutoRepeat)
+                pip.shell.playerAction("playpause");
+        }
         Keys.onPressed: event => {
             // A combination with Ctrl, Alt or Meta does nothing here, as in the full player, where those belong to the window's shortcuts
             if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
                 return;
+            const shift = (event.modifiers & Qt.ShiftModifier) !== 0;
+            // As in the full player, a held key repeats the seeks and the volume steps only
             switch (event.key) {
+            case Qt.Key_K:
+                if (!event.isAutoRepeat)
+                    pip.shell.playerAction("playpause");
+                break;
+            case Qt.Key_Pause:
+                if (!event.isAutoRepeat)
+                    pip.shell.playerAction("pause");
+                break;
             case Qt.Key_M:
                 if (event.isAutoRepeat)
                     break;
@@ -245,16 +264,33 @@ Controls.ApplicationWindow {
                 pip.shell.playerAction("togglemute");
                 break;
             case Qt.Key_Plus:
-            case Qt.Key_Equal: pip.stepVolume(1); break;
-            case Qt.Key_Minus: pip.stepVolume(-1); break;
-            case Qt.Key_Left: pip.seekRelative(-10); break;
-            case Qt.Key_Right: pip.seekRelative(10); break;
-            case Qt.Key_Up: pip.seekRelative(60); break;
-            case Qt.Key_Down: pip.seekRelative(-60); break;
+            case Qt.Key_Equal:
+            case Qt.Key_Up: pip.stepVolume(1); break;
+            case Qt.Key_Minus:
+            case Qt.Key_Down: pip.stepVolume(-1); break;
+            case Qt.Key_Left: pip.seekRelative(shift ? -60 : -10); break;
+            case Qt.Key_Right: pip.seekRelative(shift ? 60 : 10); break;
+            case Qt.Key_J: pip.seekRelative(-10); break;
+            // Shift+L loops the marked part in the full player, which keeps the clip keys
+            case Qt.Key_L:
+                if (shift)
+                    return;
+                pip.seekRelative(10);
+                break;
+            case Qt.Key_Home:
+                if (!event.isAutoRepeat)
+                    pip.seekToTenths(0);
+                break;
             // As mpv's own keys: Page Up goes on to the next chapter
             case Qt.Key_PageUp: pip.stepChapter(1); break;
             case Qt.Key_PageDown: pip.stepChapter(-1); break;
-            default: return;
+            // The digits of the top row and of the keypad
+            default:
+                if (event.key < Qt.Key_0 || event.key > Qt.Key_9)
+                    return;
+                if (!event.isAutoRepeat)
+                    pip.seekToTenths(event.key - Qt.Key_0);
+                break;
             }
             event.accepted = true;
         }
@@ -469,15 +505,7 @@ Controls.ApplicationWindow {
                             // The level while it is dragged, as the full player's popup shows it
                             Controls.ToolTip.visible: pressed
                             Controls.ToolTip.text: KI18n.i18nc("@label volume level", "%1%", Math.round(value))
-                            // Left and Right move the slider; Up and Down step the volume too, as on the full player's speaker, and do not seek
-                            Keys.onUpPressed: event => {
-                                pip.player?.setVolume(Math.min(to, value + 5));
-                                event.accepted = true;
-                            }
-                            Keys.onDownPressed: event => {
-                                pip.player?.setVolume(Math.max(from, value - 5));
-                                event.accepted = true;
-                            }
+                            // Left and Right move the slider; Up and Down, which a horizontal slider leaves alone, step the volume as anywhere in the window
                             Accessible.name: KI18n.i18n("Volume")
                             // Five per notch, as everywhere else in the window
                             VolumeWheel {
@@ -560,7 +588,7 @@ Controls.ApplicationWindow {
                     // Above the buttons, the groove starts under the first icon
                     Layout.leftMargin: pip.twoRows ? Kirigami.Units.largeSpacing : 0
                     spacing: Kirigami.Units.smallSpacing
-                    // The full player's timeline without its previews and chapter marks: a drag seeks where it is let go, the arrow keys seek as the full player's do
+                    // The full player's timeline without its previews and chapter marks: a drag seeks where it is let go, Left and Right seek as the full player's do, and Up and Down go on to the window's volume steps
                     Controls.Slider {
                         id: timeline
                         objectName: "pictureInPictureTimeline"
@@ -589,10 +617,8 @@ Controls.ApplicationWindow {
                             targetSeconds = Math.abs(seconds - playerSeconds) > 1 ? seconds : -1;
                             targetTimeout.restart();
                         }
-                        Keys.onLeftPressed: pip.seekRelative(-10)
-                        Keys.onRightPressed: pip.seekRelative(10)
-                        Keys.onUpPressed: pip.seekRelative(60)
-                        Keys.onDownPressed: pip.seekRelative(-60)
+                        Keys.onLeftPressed: event => pip.seekRelative(event.modifiers & Qt.ShiftModifier ? -60 : -10)
+                        Keys.onRightPressed: event => pip.seekRelative(event.modifiers & Qt.ShiftModifier ? 60 : 10)
                         onMoved: {
                             pip.touched();
                             if (!pip.player)
